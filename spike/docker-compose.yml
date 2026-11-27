@@ -1,0 +1,101 @@
+name: dshp-spike
+
+services:
+  dsh:
+    build:
+      context: .
+      dockerfile: dsh.Dockerfile
+    container_name: dshp-spike-dsh
+    environment:
+      DSH_HOME: /home/dsh/.dsh
+      DSH_AGENTS_HOME: /home/dsh/.dsh/agents
+      DSH_TELEMETRY_DISABLED: "1"
+      # The public authority must be 127.0.0.1: Playwright cannot override the
+      # per-request Host header, and localhost resolution is unreliable here.
+      DSH_PUBLIC_URL: http://127.0.0.1:8080/dsh/spike/
+      DSH_TRUSTED_HOST: 127.0.0.1:8080
+    volumes:
+      - ./data/dsh-home:/home/dsh/.dsh
+      - ./data/workspace:/workspace
+      - ./overlay.yml:/data/dsh/overlays/overlay.yml:ro
+      # SPIKE ONLY: observation hook that logs the upload storage error.
+      - ./upload_observer.mjs:/opt/dsh-platform/upload_observer.mjs:ro
+      # Whole plugin package: dsh discovers the client half via
+      # package.json -> exports["./client"] -> lib/client.js.
+      - ../plugin:/opt/dsh-platform/plugin:ro
+    networks:
+      - spike
+    read_only: true
+    # `exec` is required: dsh's native loader materializes its .node binding
+    # into /tmp and dlopens it; Docker Desktop defaults this tmpfs to noexec.
+    # The size cap keeps an upload test from exhausting host RAM.
+    # Revisit this hardening trade-off in M2, when containers carry real data.
+    tmpfs:
+      - /tmp:exec,size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 512
+    # Without a token the server answers 401; that proves the listener is up.
+    healthcheck:
+      test: ['CMD', 'node', '-e', 'const cp=require("child_process");const ip=cp.execSync("hostname -i").toString().trim().split(/\s+/).find(a=>/^\d+\.\d+\.\d+\.\d+$/.test(a));if(!ip)process.exit(1);fetch("http://"+ip+":3080/",{redirect:"manual",signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1));']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # M0.2+ services. Defined for the spike skeleton only; scripts do not exist
+  # yet, so Task M0.1 must not start them.
+  auth-stub:
+    image: python:3.12-slim
+    # Profiled so a plain `up -d` never materializes the missing bind source
+    # as a directory. `up -d auth-stub` still starts it explicitly.
+    profiles: ["stubs"]
+    working_dir: /app
+    command: ["python", "auth_stub.py"]
+    volumes:
+      - ./auth_stub.py:/app/auth_stub.py:ro
+    networks:
+      - spike
+
+  sse:
+    image: python:3.12-slim
+    # Profiled for the same reason as auth-stub; explicit `up -d sse` works.
+    profiles: ["stubs"]
+    working_dir: /app
+    command: ["python", "sse_server.py"]
+    volumes:
+      - ./sse_server.py:/app/sse_server.py:ro
+    networks:
+      - spike
+
+  # One-shot cookie minter. `docker compose run --rm mint` starts it explicitly;
+  # the `tools` profile keeps it out of every `up`. The launch token arrives on
+  # stdin so it never appears in argv or the container environment.
+  mint:
+    image: python:3.12-slim
+    profiles: ["tools"]
+    working_dir: /app
+    command: ["python", "mint_helper.py"]
+    volumes:
+      - ./mint_helper.py:/app/mint_helper.py:ro
+    networks:
+      - spike
+
+  traefik:
+    # Pin the patch: the floating v3.2 tag stalls on every registry mirror here.
+    # traefik:v3.2.5 is present locally (same ID as docker.1ms.run/traefik:v3.2.5).
+    image: traefik:v3.2.5
+    ports:
+      # Loopback only: the spike edge must not be reachable from the LAN.
+      - "127.0.0.1:8080:80"
+    volumes:
+      # Mount the whole config directory: mounting missing sub-paths makes
+      # Docker create them as directories, so later writes fail with EISDIR.
+      - ./traefik:/etc/traefik:ro
+    networks:
+      - spike
+
+networks:
+  spike:

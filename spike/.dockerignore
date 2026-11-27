@@ -1,0 +1,7 @@
+# Never ship dsh credentials or the rendered bearer cookie in the build context.
+data/
+__pycache__/
+*.pyc
+*.tmp
+**/*.tmp
+traefik/dynamic/spike.yml

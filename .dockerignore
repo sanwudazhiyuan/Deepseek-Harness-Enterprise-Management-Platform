@@ -1,0 +1,28 @@
+# Keep secrets and bulky/irrelevant directories out of the docker build
+# context (docker build uses the repo root). Notably spike/data holds dsh
+# credentials (.credentials.yaml) and spike/traefik/dynamic holds rendered
+# configs with live session cookies — neither may enter an image.
+#
+# Intentionally NOT excluded (required by the Dockerfiles):
+#   plugin/lib (COPYed into dsh-runtime), web/ source (web-build stage),
+#   scripts/row_map.py, platform_core/, platform_api/, migrations/,
+#   pyproject.toml, alembic.ini, pnpm-workspace.yaml, package.json, docker/.
+.git
+.venv
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/*.tsbuildinfo
+.pytest_cache
+.mypy_cache
+.ruff_cache
+spike/
+.e2e
+web/test-results
+web/dist
+data/
+.env
+*.log
+*.old-*
+*.tmp-*

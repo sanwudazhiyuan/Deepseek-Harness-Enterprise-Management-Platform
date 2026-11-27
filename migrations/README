@@ -1,0 +1,2 @@
+Apply migrations with DSHP_DATABASE_URL set: `alembic upgrade head`.
+Generate a new revision with `alembic revision --autogenerate -m "message"`.

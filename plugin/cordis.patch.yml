@@ -1,0 +1,8 @@
+# Deployment contract: this self-patch is only used when the package is
+# installed into a dsh profile's node_modules. The production overlay instead
+# loads the bundle by absolute path; it must point `name` at lib/index.js and
+# copy the whole plugin/ directory (including package.json), because dsh
+# locates the client entry via nearestPackage() -> exports["./client"].
+- insert:
+    - id: platform-agent
+      name: dsh-platform-plugin

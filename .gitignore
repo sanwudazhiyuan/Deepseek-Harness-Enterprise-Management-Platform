@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+dist/
+web/dist/
+plugin/lib/
+*.tsbuildinfo
+data/
+# Browser-test scaffolding: fixture database dump, server log, screenshots.
+.e2e/
+web/test-results/
+# Generated Traefik dynamic config contains a live dsh session cookie.
+spike/traefik/dynamic/spike.yml
+spike/traefik/dynamic/*.tmp
+.env
+*.log
+
+# Word's owner-lock files appear next to open .docx documents; the document
+# itself is tracked, the lock is not.
+docs/~$*.docx

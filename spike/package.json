@@ -1,0 +1,12 @@
+{
+  "name": "@dshp/spike",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "node e2e.mjs",
+    "check": "python check_edge.py"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0"
+  }
+}

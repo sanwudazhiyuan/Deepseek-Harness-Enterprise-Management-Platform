@@ -1,0 +1,42 @@
+# Development-only infrastructure for the DSH Platform.
+#
+# Host ports are deliberately non-default: another application on this machine
+# owns 5432 (PostgreSQL) and 6379 (Redis). Both bindings are pinned to
+# 127.0.0.1 so these services are never reachable from other hosts.
+#
+# The explicit top-level project name keeps container and volume names from
+# colliding with any other Compose project on the host.
+name: dshp-dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dshp
+      POSTGRES_PASSWORD: dshp
+      POSTGRES_DB: dshp
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - dshp_pg_dev:/var/lib/postgresql/data
+    healthcheck:
+      # Check the real TCP listener: `pg_isready` without -h can succeed
+      # against the entrypoint's temporary init server.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dshp -d dshp"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:56379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  dshp_pg_dev:

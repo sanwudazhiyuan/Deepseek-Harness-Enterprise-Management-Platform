@@ -1,0 +1,13 @@
+settings:
+  scheduler.total_slots: 20
+  scheduler.default_max_active_turns: 3
+  scheduler.idle_timeout_seconds: 1800
+  quota.include_cache_tokens: false
+  retention.hot_days: 365
+  retention.archive_days: 730
+alerts:
+  queue_depth_threshold: 50
+  error_rate_threshold: 0.05
+  quota_warn_ratio: 0.8
+  gateway_usage_missing_ratio: 0.01
+  disk_usage_threshold: 0.85

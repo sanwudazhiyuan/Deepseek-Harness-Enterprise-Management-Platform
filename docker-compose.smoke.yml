@@ -1,0 +1,13 @@
+# Smoke-only Compose override, used exclusively by scripts/smoke_gateway.sh.
+#
+# The smoke runs under its own project (`docker compose -p dshp-smoke`), which
+# already renames every project-scoped object. The `dsh-net` network is the
+# exception: docker-compose.yml declares an explicit `name:`, and Compose
+# ignores `-p` for explicitly named networks, so without this override the
+# smoke would join (or create) the real `dsh-net`. Renaming it keeps the smoke
+# fully isolated from a production `dshp` deployment.
+#
+# Do not add services or credentials here; this file is intentionally minimal.
+networks:
+  dsh-net:
+    name: dsh-net-smoke

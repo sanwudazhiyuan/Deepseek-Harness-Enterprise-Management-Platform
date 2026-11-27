@@ -1,0 +1,10 @@
+- insert:
+    - id: platform-agent
+      name: /opt/dsh-platform/plugin/lib/index.js
+      config:
+        projectKey: spike
+        projectName: Spike
+    # SPIKE ONLY: logs upload storage failures with the request's file name so
+    # the edge abort can be attributed to dsh. Remove in M1/M3.
+    - id: spike-upload-observer
+      name: /opt/dsh-platform/upload_observer.mjs

@@ -1,0 +1,197 @@
+# Production stack (Linux target: /data host paths, fixed bridge subnets).
+# Distinct from docker-compose.dev.yml (project dshp-dev); do not mix them.
+name: dshp
+
+services:
+  traefik:
+    # Pinned to v3.2.5 for reproducibility: the floating v3.2 tag stalls on
+    # registry mirrors in constrained environments (verified in the M0 spike).
+    image: traefik:v3.2.5
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+      - "8443:443"
+    volumes:
+      - ./docker/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      # A named volume, not a bind mount: Traefik watches this directory with
+      # inotify, and bind mounts from the host (Docker Desktop on Windows
+      # shares /data over virtiofs) drop those events, so new instance routes
+      # were never picked up without a container restart. A volume lives on
+      # the VM's own filesystem, where inotify works on every host.
+      - dshp_traefik:/etc/traefik/dynamic:ro
+    networks:
+      platform:
+        ipv4_address: 172.28.0.11
+      dsh-net:
+        ipv4_address: 172.29.0.11
+
+  platform-api:
+    build:
+      context: .
+      dockerfile: docker/platform-api.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DSHP_ENVIRONMENT: production
+      DSHP_DATABASE_URL: postgresql+asyncpg://dshp:${POSTGRES_PASSWORD:?set the PostgreSQL password}@postgres:5432/dshp
+      DSHP_REDIS_URL: redis://redis:6379/0
+      DSHP_PUBLIC_AUTHORITY: ${DSHP_PUBLIC_AUTHORITY:-http://localhost:8080}
+      DSHP_PUBLIC_BIND: 172.28.0.10
+      DSHP_INTERNAL_BIND: 172.29.0.10
+      DSHP_DATA_ROOT: /data/dsh
+      DSHP_TRAEFIK_DYNAMIC_DIR: /data/traefik/dynamic
+      DSHP_ROW_MAP_PATH: /opt/dsh-platform/row-map.json
+      DSHP_DSH_IMAGE: ${DSHP_DSH_IMAGE:-dsh-runtime:0.2.3-alpha.2-m6.1}
+      DSHP_NETWORK_NAME: dsh-net
+      PLATFORM_MASTER_KEY: ${PLATFORM_MASTER_KEY:?set a base64 32-byte key}
+      PLATFORM_SERVICE_TOKEN: ${PLATFORM_SERVICE_TOKEN:?set a 32+ character token}
+      DSHP_ADMIN_USERNAME: ${DSHP_ADMIN_USERNAME:-admin}
+      DSHP_ADMIN_PASSWORD: ${DSHP_ADMIN_PASSWORD:?set the initial admin password}
+    volumes:
+      - /data:/data
+      # Overrides the /data/traefik/dynamic path inside the bind above: the
+      # dynamic config must be shared with Traefik through the same volume so
+      # its file watcher sees the writes.
+      - dshp_traefik:/data/traefik/dynamic
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      platform:
+        ipv4_address: 172.28.0.10
+      dsh-net:
+        ipv4_address: 172.29.0.10
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://172.28.0.10:8000/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    stop_grace_period: 45s
+
+  llm-gateway:
+    build:
+      context: .
+      dockerfile: docker/gateway.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      platform-api:
+        condition: service_healthy
+    environment:
+      DSHP_ENVIRONMENT: production
+      DSHP_DATABASE_URL: postgresql+asyncpg://dshp:${POSTGRES_PASSWORD:?set the PostgreSQL password}@postgres:5432/dshp
+      DSHP_REDIS_URL: redis://redis:6379/0
+      DSHP_PUBLIC_AUTHORITY: ${DSHP_PUBLIC_AUTHORITY:-http://localhost:8080}
+      DSHP_GATEWAY_BIND: 172.29.0.20
+      DSHP_GATEWAY_PUBLIC_PORT: "8000"
+      DSHP_GATEWAY_INTERNAL_PORT: "8002"
+      PLATFORM_MASTER_KEY: ${PLATFORM_MASTER_KEY:?set a base64 32-byte key}
+      PLATFORM_SERVICE_TOKEN: ${PLATFORM_SERVICE_TOKEN:?set a 32+ character token}
+    networks:
+      # postgres and redis live only on `platform`; without this attachment the
+      # gateway cannot resolve the hostnames in DSHP_DATABASE_URL/DSHP_REDIS_URL.
+      platform: {}
+      dsh-net:
+        ipv4_address: 172.29.0.20
+    healthcheck:
+      # Both listeners matter: platform-api discovers the gateway on the
+      # internal control port too, so a public-only probe could report healthy
+      # while half the service is down.
+      test: ["CMD", "python", "-c", "import urllib.request;[urllib.request.urlopen(f'http://172.29.0.20:{p}/healthz') for p in (8000, 8002)]"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    # gateway.serve runs both listeners in one process and stops them
+    # together, so the drain window is uvicorn's per-server shutdown (~30s)
+    # rather than 2 x 30s. 40s leaves margin instead of the Docker default
+    # 10s, which would SIGKILL the launcher mid-shutdown (M12/M3b.4).
+    stop_grace_period: 40s
+
+  # Test-only stand-in for a cloud npm registry: the platform's registry
+  # acquisition path (packument -> dist.tarball -> sha512) is exercised against
+  # a real HTTP server without publishing anything. Serves the demo plugin in
+  # ../m6-samples/registry; remove this service for a real deployment.
+  registry-demo:
+    image: python:3.12-slim
+    restart: unless-stopped
+    command: ["python", "/srv/serve_registry.py"]
+    volumes:
+      - d:/tmp/m6-samples/registry:/srv:ro
+    ports:
+      - "8911:8911"
+    networks:
+      - platform
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/worker.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      platform-api:
+        condition: service_healthy
+    environment:
+      DSHP_ENVIRONMENT: production
+      DSHP_DATABASE_URL: postgresql+asyncpg://dshp:${POSTGRES_PASSWORD:?set the PostgreSQL password}@postgres:5432/dshp
+      DSHP_PUBLIC_AUTHORITY: ${DSHP_PUBLIC_AUTHORITY:-http://localhost:8080}
+      DSHP_DATA_ROOT: /data/dsh
+      DSHP_REDIS_URL: redis://redis:6379/0
+      PLATFORM_MASTER_KEY: ${PLATFORM_MASTER_KEY:?set a base64 32-byte key}
+      # PlatformConfig validates the service token in production even though
+      # the worker never calls a token-authenticated endpoint.
+      PLATFORM_SERVICE_TOKEN: ${PLATFORM_SERVICE_TOKEN:?set a 32+ character token}
+    volumes:
+      # The archive job reads instance homes and writes the archive tree; the
+      # worker is the only service that needs the whole data root.
+      - /data:/data
+    networks:
+      # Platform only: the worker never talks to an instance or the edge.
+      - platform
+
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dshp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set the PostgreSQL password}
+      POSTGRES_DB: dshp
+    volumes:
+      - dshp_pg:/var/lib/postgresql/data
+    networks: [platform]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dshp -d dshp"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    networks: [platform]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+networks:
+  platform:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+  dsh-net:
+    name: dsh-net
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
+
+volumes:
+  dshp_pg:
+  dshp_traefik:

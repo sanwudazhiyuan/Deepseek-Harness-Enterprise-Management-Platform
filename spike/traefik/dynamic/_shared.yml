@@ -1,0 +1,13 @@
+http:
+  middlewares:
+    platform-auth:
+      forwardAuth:
+        address: http://auth-stub:8080/internal/forward-auth
+        trustForwardHeader: false
+        authRequestHeaders:
+          - Cookie
+          - X-Forwarded-Uri
+          - X-Forwarded-Host
+          - X-Forwarded-Proto
+          - X-Forwarded-For
+          - Accept
